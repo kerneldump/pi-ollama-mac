@@ -50,4 +50,10 @@ if [[ "${SKIP_OLLAMA_CHECK:-0}" != "1" ]]; then
     fi
 fi
 
+# Enable sccache for Rust builds when the optional Rust toolchain is installed
+# (respects any explicit RUSTC_WRAPPER value passed into the container).
+if [[ -z "${RUSTC_WRAPPER+x}" ]] && command -v sccache >/dev/null 2>&1; then
+    export RUSTC_WRAPPER="sccache"
+fi
+
 exec "$@"

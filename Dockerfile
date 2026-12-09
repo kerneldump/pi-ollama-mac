@@ -12,6 +12,9 @@
 #   installed once with `make lean-setup`; proofs are checked with lean-check.
 # - Optional LaTeX (TeX Live) bundle can be enabled at build time with
 #   `make build WITH_LATEX=1`.
+# - Optional Rust toolchain (rustup, clippy, rustfmt, rust-analyzer, rust-src,
+#   cargo-nextest, cargo-audit, sccache) can be enabled at build time with
+#   `make build WITH_RUST=1` (override toolchain via `RUST_VERSION=<version>`).
 # ==============================================================================
 
 FROM docker.io/library/node:22-bookworm-slim
@@ -113,12 +116,69 @@ RUN set -eu; \
     fi
 
 # ------------------------------------------------------------------------------
+# Optional Rust toolchain (enable with: make build WITH_RUST=1)
+#   - rustup + rustc, cargo, clippy, rustfmt, rust-analyzer, rust-src
+#     -> /usr/local/rustup & /usr/local/cargo
+#   - cargo-nextest, cargo-audit, sccache -> /opt/rust-tools/bin (root-owned)
+# ------------------------------------------------------------------------------
+ARG WITH_RUST=0
+ARG RUST_VERSION=stable
+RUN set -eu; \
+    if [ "${WITH_RUST}" = "1" ] || [ "${WITH_RUST}" = "true" ]; then \
+        arch="$(dpkg --print-architecture)"; \
+        case "${arch}" in \
+            amd64) binstall_target="x86_64-unknown-linux-musl" ;; \
+            arm64) binstall_target="aarch64-unknown-linux-musl" ;; \
+            *) echo "Unsupported architecture: ${arch}" >&2; exit 1 ;; \
+        esac; \
+        DEBIAN_FRONTEND=noninteractive apt-get update \
+        && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            pkg-config \
+            libssl-dev \
+        && rm -rf /var/lib/apt/lists/*; \
+        export RUSTUP_HOME=/usr/local/rustup \
+               CARGO_HOME=/usr/local/cargo \
+               PATH="/usr/local/cargo/bin:/opt/rust-tools/bin:${PATH}"; \
+        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+            | sh -s -- -y --no-modify-path --profile minimal \
+                --default-toolchain "${RUST_VERSION}" \
+                --component clippy,rustfmt,rust-analyzer,rust-src; \
+        install -d /tmp/cargo-build /opt/rust-tools/bin; \
+        curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/cargo-bins/cargo-binstall/releases/latest/download/cargo-binstall-${binstall_target}.tgz" \
+            | tar -xzf - -C /tmp/cargo-build; \
+        binstall_bin="$(find /tmp/cargo-build -type f -name cargo-binstall | head -n 1)"; \
+        [ -n "${binstall_bin}" ] || { echo "ERROR: cargo-binstall binary not found in release archive" >&2; exit 1; }; \
+        chmod 0755 "${binstall_bin}"; \
+        ( \
+            export CARGO_HOME=/tmp/cargo-build \
+                   CARGO_INSTALL_ROOT=/opt/rust-tools; \
+            "${binstall_bin}" -y cargo-nextest cargo-audit sccache \
+        ); \
+        rm -rf /tmp/cargo-build /root/.cargo /usr/local/cargo/registry /opt/rust-tools/.crates.toml /opt/rust-tools/.crates2.json; \
+        chmod -R a+rX /usr/local/cargo /opt/rust-tools; \
+        chmod -R a+rwX /usr/local/rustup; \
+        [ -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ]; \
+        rustc --version; \
+        cargo --version; \
+        cargo clippy --version; \
+        rustfmt --version; \
+        rust-analyzer --version; \
+        cargo nextest --version; \
+        cargo audit --version; \
+        sccache --version; \
+        ls -1 /opt/rust-tools/bin; \
+    else \
+        echo "Skipping optional Rust toolchain (build with WITH_RUST=1 to include Rust)."; \
+    fi
+
+# ------------------------------------------------------------------------------
 # Unprivileged runtime user (replaces the default "node" user, which uses uid 1000)
 # ------------------------------------------------------------------------------
 RUN userdel -r node 2>/dev/null || true \
     && groupadd -g "${PI_GID}" pi \
     && useradd -m -u "${PI_UID}" -g pi -s /bin/bash pi \
-    && install -d -o pi -g pi /home/pi/go /home/pi/.cache /home/pi/.cache/go /home/pi/.lean \
+    && install -d -o pi -g pi /home/pi/go /home/pi/.cargo /home/pi/.cache /home/pi/.cache/go /home/pi/.cache/cargo /home/pi/.lean \
     && mkdir -p /workspace \
     && chown pi:pi /workspace
 
@@ -137,9 +197,13 @@ ENV HOME=/home/pi \
     GOMODCACHE=/home/pi/.cache/go/mod \
     GOCACHE=/home/pi/.cache/go/build \
     GOLANGCI_LINT_CACHE=/home/pi/.cache/go/golangci-lint \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/home/pi/.cache/cargo \
+    CARGO_INSTALL_ROOT=/home/pi/.cargo \
+    SCCACHE_DIR=/home/pi/.cache/cargo/sccache \
     ELAN_HOME=/home/pi/.lean/elan \
     LEAN_ENV_DIR=/home/pi/.lean/MathlibEnv \
-    PATH=/home/pi/.local/bin:/home/pi/.pi/bin:/home/pi/.npm-global/bin:/home/pi/go/bin:/usr/local/go/bin:/opt/go-tools/bin:/home/pi/.lean/elan/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/home/pi/.local/bin:/home/pi/.pi/bin:/home/pi/.npm-global/bin:/home/pi/go/bin:/usr/local/go/bin:/opt/go-tools/bin:/home/pi/.cargo/bin:/usr/local/cargo/bin:/opt/rust-tools/bin:/home/pi/.lean/elan/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ------------------------------------------------------------------------------
 # Install pi.dev CLI and extension packages
@@ -147,7 +211,8 @@ ENV HOME=/home/pi \
 RUN mkdir -p "${NPM_CONFIG_PREFIX}" \
     && curl -fsSL "${PI_INSTALL_URL}" | sh \
     && command -v pi >/dev/null || { echo "ERROR: pi binary not found on PATH after install" >&2; exit 1; } \
-    && pi --version
+    && pi --version \
+    && if command -v rustc >/dev/null 2>&1; then rustc --version && cargo --version && sccache --version; fi
 
 # Reference config templates; the entrypoint rewrites model and Ollama URL at start.
 # AGENTS.md tells the agent about this environment (e.g. how to use lean-check).

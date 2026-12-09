@@ -21,6 +21,7 @@ PI_UID        ?= 1000
 PI_GID        ?= 1000
 PROMPT        ?=
 WITH_LATEX    ?= 0
+WITH_RUST     ?= 0
 
 # Go: module/build caches persist in a named volume between runs.
 # GO_VERSION is empty by default (uses the version pinned in the Dockerfile).
@@ -30,6 +31,12 @@ GO_CACHE_VOLUME ?= pi-dev-go-cache
 GO_CACHE_PATH   ?= /home/pi/.cache/go
 GO_VERSION      ?=
 GO_BUILD_ARGS    = $(if $(GO_VERSION),--build-arg GO_VERSION=$(GO_VERSION) --build-arg GO_SHA256_AMD64= --build-arg GO_SHA256_ARM64=,)
+
+# Rust (optional: enable with WITH_RUST=1 on build/rebuild): Cargo registry/git
+# downloads and sccache compilation cache persist in a named volume between runs.
+CARGO_CACHE_VOLUME ?= pi-dev-cargo-cache
+CARGO_CACHE_PATH   ?= /home/pi/.cache/cargo
+RUST_VERSION       ?= stable
 
 # Lean: elan, the Lean toolchain and one shared prebuilt Mathlib project live in
 # a named volume (installed with make lean-setup). FILE is used by make lean-check.
@@ -60,6 +67,7 @@ BASE_RUN_FLAGS = \
 	-v "$(HOST_DIR_ABS):/workspace" \
 	-v "$(STATE_VOLUME):$(STATE_PATH):U" \
 	-v "$(GO_CACHE_VOLUME):$(GO_CACHE_PATH):U" \
+	-v "$(CARGO_CACHE_VOLUME):$(CARGO_CACHE_PATH):U" \
 	-v "$(LEAN_VOLUME):$(LEAN_PATH):U" \
 	-w /workspace \
 	-e MODEL="$(MODEL)" \
@@ -77,7 +85,7 @@ RESET  := \033[0m
 
 .DEFAULT_GOAL := help
 .PHONY: help pull build rebuild image run shell models check check-engine check-dir check-ollama version \
-	clean clean-state clean-go-cache \
+	clean clean-state clean-go-cache clean-cargo-cache \
 	lean-setup lean-update lean-check clean-lean check-lean-mem \
 	ollama-config restart-ollama ollama-persist ollama-unpersist ollama-status
 
@@ -86,13 +94,13 @@ help:
 	@echo -e "$(CYAN)pi.dev container (macOS + Podman + host Ollama)$(RESET)"
 	@echo ""
 	@echo "Usage:"
-	@echo "  make <target> [MODEL=<ollama-model>] [HOST_DIR=<path>] [PROMPT=\"...\"] [WITH_LATEX=1]"
+	@echo "  make <target> [MODEL=<ollama-model>] [HOST_DIR=<path>] [PROMPT=\"...\"] [WITH_LATEX=1] [WITH_RUST=1]"
 	@echo ""
 	@echo "Current settings:"
 	@echo "  MODEL=$(MODEL)"
 	@echo "  HOST_DIR=$(HOST_DIR_ABS) -> /workspace"
 	@echo "  OLLAMA_URL=$(OLLAMA_URL)"
-	@echo "  WITH_LATEX=$(WITH_LATEX)"
+	@echo "  WITH_LATEX=$(WITH_LATEX) WITH_RUST=$(WITH_RUST) (RUST_VERSION=$(RUST_VERSION))"
 	@echo "  CONTEXT_LENGTH=$(if $(CONTEXT_LENGTH),$(CONTEXT_LENGTH),<Ollama app setting>) FLASH_ATTENTION=$(FLASH_ATTENTION) KV_CACHE_TYPE=$(KV_CACHE_TYPE)"
 	@echo ""
 	@echo "Targets:"
@@ -102,24 +110,28 @@ help:
 pull:
 	@$(OLLAMA_HELPER) pull "$(MODEL)"
 
-## build: Build the pi.dev container image (pass WITH_LATEX=1 to include TeX Live)
+## build: Build the pi.dev container image (pass WITH_LATEX=1 and/or WITH_RUST=1)
 build: check-engine
-	@echo -e "$(CYAN)Building $(IMAGE) (WITH_LATEX=$(WITH_LATEX))...$(RESET)"
+	@echo -e "$(CYAN)Building $(IMAGE) (WITH_LATEX=$(WITH_LATEX), WITH_RUST=$(WITH_RUST))...$(RESET)"
 	@$(ENGINE) build \
 		--build-arg PI_UID=$(PI_UID) \
 		--build-arg PI_GID=$(PI_GID) \
 		--build-arg WITH_LATEX=$(WITH_LATEX) \
+		--build-arg WITH_RUST=$(WITH_RUST) \
+		--build-arg RUST_VERSION=$(RUST_VERSION) \
 		$(GO_BUILD_ARGS) \
 		-t $(IMAGE) -f "$(ROOT_DIR)/Dockerfile" "$(ROOT_DIR)"
 	@echo -e "$(GREEN)Image $(IMAGE) built.$(RESET)"
 
-## rebuild: Rebuild the image from scratch (picks up new pi.dev and Go tool releases)
+## rebuild: Rebuild the image from scratch (picks up new pi.dev, Go, and Rust releases)
 rebuild: check-engine
-	@echo -e "$(CYAN)Rebuilding $(IMAGE) without cache (WITH_LATEX=$(WITH_LATEX))...$(RESET)"
+	@echo -e "$(CYAN)Rebuilding $(IMAGE) without cache (WITH_LATEX=$(WITH_LATEX), WITH_RUST=$(WITH_RUST))...$(RESET)"
 	@$(ENGINE) build --no-cache --pull \
 		--build-arg PI_UID=$(PI_UID) \
 		--build-arg PI_GID=$(PI_GID) \
 		--build-arg WITH_LATEX=$(WITH_LATEX) \
+		--build-arg WITH_RUST=$(WITH_RUST) \
+		--build-arg RUST_VERSION=$(RUST_VERSION) \
 		$(GO_BUILD_ARGS) \
 		-t $(IMAGE) -f "$(ROOT_DIR)/Dockerfile" "$(ROOT_DIR)"
 	@echo -e "$(GREEN)Image $(IMAGE) rebuilt.$(RESET)"
@@ -194,7 +206,7 @@ check-ollama: image
 		&& echo -e "$(GREEN)✓$(RESET) Model '$(MODEL)' is available" \
 		|| { echo -e "$(YELLOW)Warning: model '$(MODEL)' not found on host Ollama. Run 'make pull MODEL=$(MODEL)' or see 'make models'.$(RESET)"; exit 1; }
 
-## version: Show pi, Node.js, Go, Lean, optional LaTeX, and tool versions inside the image
+## version: Show pi, Node.js, Go, Lean, optional Rust/LaTeX, and tool versions inside the image
 version: image
 	@$(ENGINE) run --rm -e SKIP_OLLAMA_CHECK=1 -v "$(LEAN_VOLUME):$(LEAN_PATH):U" $(IMAGE) \
 		bash -c 'echo "pi:            $$(pi --version)"; \
@@ -206,6 +218,16 @@ version: image
 			echo "golangci-lint: $$(golangci-lint --version 2>/dev/null | head -1)"; \
 			echo "dlv:           $$(dlv version 2>/dev/null | sed -n "s/^Version: //p")"; \
 			echo "go tools:      $$(ls /opt/go-tools/bin | tr "\n" " ")"; \
+			if command -v rustc >/dev/null 2>&1; then \
+				echo "rustc:         $$(rustc --version)"; \
+				echo "cargo:         $$(cargo --version)"; \
+				echo "clippy:        $$(cargo clippy --version 2>/dev/null)"; \
+				echo "rustfmt:       $$(rustfmt --version 2>/dev/null)"; \
+				echo "rust-analyzer: $$(rust-analyzer --version 2>/dev/null)"; \
+				echo "rust tools:    $$(ls /opt/rust-tools/bin 2>/dev/null | tr "\n" " ")"; \
+			else \
+				echo "rust:          not installed (rebuild with: make build WITH_RUST=1)"; \
+			fi; \
 			if command -v pdflatex >/dev/null 2>&1; then \
 				echo "pdflatex:      $$(pdflatex --version 2>/dev/null | head -1)"; \
 				echo "latexmk:       $$(latexmk -v 2>/dev/null | grep -m1 -E "Version|Latexmk")"; \
@@ -225,6 +247,10 @@ clean-state: check-engine
 ## clean-go-cache: Delete the saved Go module/build cache volume
 clean-go-cache: check-engine
 	@$(ENGINE) volume rm -f $(GO_CACHE_VOLUME) || true
+
+## clean-cargo-cache: Delete the saved Cargo registry/git and sccache volume
+clean-cargo-cache: check-engine
+	@$(ENGINE) volume rm -f $(CARGO_CACHE_VOLUME) || true
 
 ## lean-setup: Install Lean + prebuilt Mathlib into the pi-dev-lean volume (one time, ~7 GB)
 lean-setup: image check-dir check-lean-mem

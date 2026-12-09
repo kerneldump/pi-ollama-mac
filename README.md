@@ -4,7 +4,7 @@ Run [pi.dev](https://pi.dev) inside an isolated, rootless, throwaway [Podman](ht
 
 - **Sandboxed workspace:** Only a single host directory (`~/pi-workspace` by default) is shared with the container as `/workspace`. Your home folder, SSH keys, and other repositories remain invisible to the agent.
 - **Native GPU speed:** Ollama runs directly on macOS so local LLMs use Metal and unified memory at full speed.
-- **Batteries-included toolchains:** Preloaded with **Go** (`go`, `gopls`, `dlv`, `golangci-lint`, `staticcheck`, etc.), **Lean 4 + Mathlib** helpers (persisted in a dedicated volume), Python 3, Node.js 22, Git, `ripgrep`, `fd`, and an optional **TeX Live (LaTeX)** bundle (`WITH_LATEX=1`).
+- **Batteries-included toolchains:** Preloaded with **Go** (`go`, `gopls`, `dlv`, `golangci-lint`, `staticcheck`, etc.), **Lean 4 + Mathlib** helpers (persisted in a dedicated volume), Python 3, Node.js 22, Git, `ripgrep`, `fd`, plus optional **Rust** (`WITH_RUST=1`) and **TeX Live (LaTeX)** (`WITH_LATEX=1`) bundles.
 
 ---
 
@@ -20,6 +20,7 @@ Run [pi.dev](https://pi.dev) inside an isolated, rootless, throwaway [Podman](ht
 - [What Persists Between Runs](#what-persists-between-runs)
 - [Go Toolchain](#go-toolchain)
 - [Lean 4 & Mathlib Toolchain](#lean-4--mathlib-toolchain)
+- [Optional Rust Toolchain](#optional-rust-toolchain)
 - [Optional LaTeX Toolchain](#optional-latex-toolchain)
 - [Choosing a Model](#choosing-a-model)
 - [Troubleshooting](#troubleshooting)
@@ -42,6 +43,7 @@ flowchart LR
             end
             VolSessions[("pi-dev-sessions volume")]
             VolGo[("pi-dev-go-cache volume")]
+            VolCargo[("pi-dev-cargo-cache volume")]
             VolLean[("pi-dev-lean volume")]
         end
     end
@@ -49,6 +51,7 @@ flowchart LR
     WS <-- "bind mount" --> HostWS
     Pi -- "session history" --> VolSessions
     C -- "Go mod & build cache" --> VolGo
+    C -- "Cargo & sccache" --> VolCargo
     C -- "elan + Lean 4 + Mathlib" --> VolLean
 ```
 
@@ -235,8 +238,10 @@ make run HOST_DIR=~/projects/sandbox-experiment
 # Start pi with an initial prompt
 make run PROMPT="Create a Go CLI that benchmarks concurrent HTTP endpoints."
 
-# Build the container image with the optional TeX Live (LaTeX) bundle included
+# Build the container image with optional Rust and/or TeX Live (LaTeX) toolchains
+make build WITH_RUST=1
 make build WITH_LATEX=1
+make build WITH_RUST=1 WITH_LATEX=1
 ```
 
 ---
@@ -247,13 +252,13 @@ make build WITH_LATEX=1
 | :--- | :--- |
 | `make help` | Show available targets and active configuration values (default target). |
 | `make pull` | Download `MODEL` onto host Ollama (`make pull MODEL=...`). |
-| `make build` | Build the container image `localhost/pi-dev:latest` (pass `WITH_LATEX=1` to include TeX Live). |
-| `make rebuild` | Rebuild without cache and pull a fresh base image (picks up latest `pi.dev` and Go tool releases). |
+| `make build` | Build the container image `localhost/pi-dev:latest` (pass `WITH_RUST=1` and/or `WITH_LATEX=1` for optional toolchains). |
+| `make rebuild` | Rebuild without cache and pull a fresh base image (picks up latest `pi.dev`, Go, and Rust releases). |
 | `make run` | Start `pi` in a fresh, ephemeral container (`~/pi-workspace` mounted at `/workspace`). Builds image first if missing. |
 | `make shell` | Open an interactive `bash` shell in a fresh container with the same mounts and security flags. |
 | `make models` | List models available on host Ollama as seen from inside the container. |
 | `make check` | Verify Podman VM status, `HOST_DIR`, `Ollama.app` installation, container-to-host connectivity, and `MODEL`. |
-| `make version` | Display `pi`, Node.js, Python, Git, Go, Go tools, optional LaTeX, and Lean versions in the image. |
+| `make version` | Display `pi`, Node.js, Python, Git, Go, Go tools, optional Rust/LaTeX, and Lean versions in the image. |
 | `make lean-setup` | One-time installation of `elan`, Lean 4, and prebuilt Mathlib into the `pi-dev-lean` volume (~7 GB). |
 | `make lean-update` | Update the shared Lean environment to the latest Mathlib release. |
 | `make lean-check FILE=proof.lean` | Verify a `.lean` proof inside `HOST_DIR` against Mathlib (rejects `sorry`). |
@@ -265,6 +270,7 @@ make build WITH_LATEX=1
 | `make clean` | Delete the `localhost/pi-dev:latest` container image. |
 | `make clean-state` | Delete the `pi-dev-sessions` conversation history volume. |
 | `make clean-go-cache` | Delete the `pi-dev-go-cache` Go module and build cache volume. |
+| `make clean-cargo-cache` | Delete the `pi-dev-cargo-cache` Cargo registry/git and `sccache` volume. |
 | `make clean-lean` | Delete the `pi-dev-lean` Lean 4 / Mathlib volume. |
 
 ---
@@ -277,6 +283,7 @@ Override any variable on the command line (for example, `make run MODEL=qwen2.5-
 | :--- | :--- | :--- |
 | `MODEL` | `qwen3.8:27b` | Ollama model tag used by `pi` and `make pull`. |
 | `HOST_DIR` | `$(HOME)/pi-workspace` | Host directory bind-mounted at `/workspace` inside the container (auto-created if missing). |
+| `WITH_RUST` | `0` | Set to `1` during `make build` / `make rebuild` to install the Rust toolchain and developer tools. |
 | `WITH_LATEX` | `0` | Set to `1` during `make build` / `make rebuild` to install the TeX Live LaTeX toolchain. |
 | `PROMPT` | *(empty)* | Optional initial prompt passed directly to `pi` on `make run`. |
 | `OLLAMA_PORT` | `11434` | Host Ollama listening port. |
@@ -289,6 +296,9 @@ Override any variable on the command line (for example, `make run MODEL=qwen2.5-
 | `GO_VERSION` | *(empty: pinned in `Dockerfile`, currently `1.27.3`)* | Override Go version at build time (`make build GO_VERSION=1.27.4`). |
 | `GO_CACHE_VOLUME` | `pi-dev-go-cache` | Named volume persisting Go module downloads, build cache, and `golangci-lint` cache. |
 | `GO_CACHE_PATH` | `/home/pi/.cache/go` | Container mount point for `GO_CACHE_VOLUME`. |
+| `RUST_VERSION` | `stable` | Rust toolchain installed via `rustup` when `WITH_RUST=1` (e.g., `make build WITH_RUST=1 RUST_VERSION=1.85.0`). |
+| `CARGO_CACHE_VOLUME` | `pi-dev-cargo-cache` | Named volume persisting Cargo crate registry/git downloads and `sccache` compiled artifacts. |
+| `CARGO_CACHE_PATH` | `/home/pi/.cache/cargo` | Container mount point for `CARGO_CACHE_VOLUME`. |
 | `LEAN_VOLUME` | `pi-dev-lean` | Named volume holding `elan`, the Lean 4 toolchain, and prebuilt Mathlib. |
 | `LEAN_PATH` | `/home/pi/.lean` | Container mount point for `LEAN_VOLUME`. |
 | `LEAN_MIN_MEM_MB` | `8192` | Podman VM memory threshold (MB) below which `lean-setup` / `lean-update` emit a warning. |
@@ -309,8 +319,8 @@ Override any variable on the command line (for example, `make run MODEL=qwen2.5-
 | **Seamless macOS file ownership** | On rootless Podman machines, `--userns=keep-id` maps your macOS user to `pi`, so files created in `~/pi-workspace` belong to your Mac user. |
 | **Dropped Linux capabilities** | `--cap-drop=ALL` removes all Linux kernel capabilities. |
 | **No privilege escalation** | `--security-opt=no-new-privileges` blocks setuid/setgid privilege elevation. |
-| **Throwaway container filesystem** | `--rm` destroys the container on exit. Packages installed ad-hoc by the agent (`pip`, `npm`, `go install`) do not carry over to future runs. |
-| **Outbound network access** | **Enabled** so the agent can fetch public `go`, `npm`, and `pip` dependencies during tasks. |
+| **Throwaway container filesystem** | `--rm` destroys the container on exit. Packages installed ad-hoc by the agent (`pip`, `npm`, `go install`, `cargo install`) do not carry over to future runs. |
+| **Outbound network access** | **Enabled** so the agent can fetch public `go`, `cargo`, `npm`, and `pip` dependencies during tasks. |
 
 > [!WARNING]
 > Anything inside `HOST_DIR` (`~/pi-workspace`) can be read, modified, or deleted by the agent. Only place files or scratch projects in `HOST_DIR` that you intend to expose to `pi`, and avoid cloning unrelated repositories inside `HOST_DIR`.
@@ -324,9 +334,10 @@ Override any variable on the command line (for example, `make run MODEL=qwen2.5-
 | Workspace files created in `/workspace` | `~/pi-workspace` (`HOST_DIR`) on your Mac | **Yes** |
 | `pi` conversation / session history | `pi-dev-sessions` Podman volume | **Yes** (reset with `make clean-state`) |
 | Go module downloads, build cache, `golangci-lint` cache | `pi-dev-go-cache` Podman volume | **Yes** (reset with `make clean-go-cache`) |
+| Cargo crate registry/git downloads, `sccache` build cache | `pi-dev-cargo-cache` Podman volume | **Yes** (reset with `make clean-cargo-cache`) |
 | `elan`, Lean 4 toolchain, shared Mathlib project | `pi-dev-lean` Podman volume | **Yes** (reset with `make clean-lean`) |
 | `settings.json` / `models.json` | Baked into image; entrypoint injects `MODEL` and `OLLAMA_URL` per run | Reset each run |
-| Ad-hoc packages installed by the agent (`pip`, `npm`, `go install`) | Ephemeral container filesystem | **No** |
+| Ad-hoc packages installed by the agent (`pip`, `npm`, `go install`, `cargo install`) | Ephemeral container filesystem | **No** |
 
 To customize `pi` defaults permanently (timeouts, packages, preferences), edit [`config/settings.json`](./config/settings.json) or [`config/models.json`](./config/models.json) and run `make build`.
 
@@ -405,6 +416,41 @@ make version      # confirms the installed Lean version
 
 ---
 
+## Optional Rust Toolchain
+
+To keep default builds lean, Rust is **not** installed by default (`WITH_RUST=0`). Build with `WITH_RUST=1` (~1.2 GB added to the image) to include the official `rustup` toolchain (`--profile minimal` to omit ~450 MB of offline HTML docs) alongside standard Rust developer tools:
+
+```bash
+make build WITH_RUST=1
+make version   # confirms rustc, cargo, clippy, rustfmt, rust-analyzer, and rust tools
+```
+
+You can pin a specific Rust release or combine optional toolchains:
+
+```bash
+make build WITH_RUST=1 RUST_VERSION=1.85.0
+make build WITH_RUST=1 WITH_LATEX=1
+```
+
+| Tool / Package | Purpose |
+| :--- | :--- |
+| `rustc` & `cargo` | Rust compiler, package manager, `cargo test`, `cargo check` |
+| `clippy` (`cargo clippy`) | Official Rust linter |
+| `rustfmt` (`cargo fmt`) | Official Rust code formatter |
+| `rust-analyzer` + `rust-src` | Official Rust LSP server and standard library sources |
+| `cargo-nextest` (`cargo nextest`) | Fast Rust test runner (`/opt/rust-tools/bin`, root-owned) |
+| `cargo-audit` (`cargo audit`) | Scans `Cargo.lock` against the RustSec advisory database (`/opt/rust-tools/bin`) |
+| `sccache` | Shared Rust compiler cache enabled automatically via `RUSTC_WRAPPER=sccache` |
+| `pkg-config` & `libssl-dev` | Headers and build metadata for crates linking OpenSSL / system C libraries |
+
+### Caching & Upgrading
+
+- **Persistent Cargo & `sccache` caches:** `CARGO_HOME` (`/home/pi/.cache/cargo`) and `SCCACHE_DIR` (`/home/pi/.cache/cargo/sccache`) live in the `pi-dev-cargo-cache` volume so crate downloads (`registry/` and `git/`) and compiled crate artifacts carry across container runs and across separate projects in `/workspace`. Clear anytime with `make clean-cargo-cache`.
+- **Ephemeral ad-hoc installs:** `CARGO_INSTALL_ROOT` points to `/home/pi/.cargo` on the container filesystem, so any `cargo install <tool>` run ad-hoc by the agent works during that session without persisting into future runs.
+- **Upgrade Rust & tools:** Run `make rebuild WITH_RUST=1` to pull the newest `stable` Rust release and latest `cargo-nextest`, `cargo-audit`, and `sccache` binaries.
+
+---
+
 ## Optional LaTeX Toolchain
 
 To keep default builds smaller and faster, TeX Live is **not** installed by default (`WITH_LATEX=0`). If you want `pi` to author `.tex` documents and compile `.pdf` papers or TikZ diagrams inside `/workspace`, build the image with `WITH_LATEX=1`:
@@ -434,7 +480,8 @@ On Apple Silicon, macOS, your apps, model weights, and the Ollama KV cache share
 | 16 GB | 7B – 8B | `qwen2.5-coder:7b` |
 | 24 GB | 14B | `qwen2.5-coder:14b` |
 | 32 GB – 48 GB | 27B – 32B | `qwen3.8:27b` |
-| 64 GB+ | 27B – 32B+ with large context windows | `qwen3.8:27b` (64k–128k context) |
+| 64 GB – 96 GB | 27B – 32B+ with large context windows | `qwen3.8:27b` (64k–128k context) |
+| 128 GB+ | 125B+ sparse MoE (MLX-accelerated) | `qwen3.8-flash-next:125b-mlx` |
 
 If macOS begins swapping under heavy context usage, reduce the context length, enable `KV_CACHE_TYPE=q8_0`, or pick a smaller quantization/model.
 
@@ -500,9 +547,9 @@ If `Ollama.app` is configured to launch at login, macOS may start it before the 
 pi-ollama-mac/
 ├── README.md              # Setup guide, security model, toolchains, troubleshooting
 ├── LICENSE                # Apache License 2.0
-├── Dockerfile             # Node 22 + pi.dev + extensions + Go + Lean helpers + optional LaTeX
-├── Makefile               # pull / build / run / shell / models / check / lean-* / ollama-*
-├── entrypoint.sh          # Configures pi for host Ollama + MODEL and runs startup checks
+├── Dockerfile             # Node 22 + pi.dev + extensions + Go + Lean helpers + optional Rust/LaTeX
+├── Makefile               # pull / build / run / shell / models / check / lean-* / ollama-* / clean-*
+├── entrypoint.sh          # Configures pi for host Ollama + MODEL, enables sccache if present, runs checks
 ├── .containerignore       # Excludes docs, Makefile, and host scripts from build context
 ├── .gitignore             # Ignores macOS metadata, logs, and optional local workspace
 ├── config/
