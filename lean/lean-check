@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# lean-check: compile single-file Lean proofs against the shared Mathlib project.
+#
+# A file passes only if Lean reports no errors AND no declaration uses `sorry`
+# (pass --allow-sorry to accept unfinished proofs).
+#
+# Usage: lean-check [--allow-sorry] FILE.lean [FILE.lean ...]
+# Exit status: 0 = all files passed, 1 = at least one failed, 2 = usage/setup error
+# ==============================================================================
+
+set -uo pipefail
+
+LEAN_ENV_DIR="${LEAN_ENV_DIR:-$HOME/.lean/MathlibEnv}"
+
+allow_sorry=0
+if [[ "${1:-}" == "--allow-sorry" ]]; then
+    allow_sorry=1
+    shift
+fi
+
+if [[ $# -eq 0 ]]; then
+    echo "Usage: lean-check [--allow-sorry] FILE.lean [FILE.lean ...]" >&2
+    exit 2
+fi
+
+if [[ ! -d "${LEAN_ENV_DIR}/.lake/packages/mathlib" ]]; then
+    echo "Lean/Mathlib is not set up. Run 'lean-setup' in the container, or 'make lean-setup' on the Mac." >&2
+    exit 2
+fi
+
+status=0
+for file in "$@"; do
+    if [[ ! -f "${file}" ]]; then
+        echo "FAIL  ${file} (file not found)"
+        status=1
+        continue
+    fi
+
+    abs="$(realpath "${file}")"
+    output="$(cd "${LEAN_ENV_DIR}" && lake env lean "${abs}" 2>&1)"
+    rc=$?
+    [[ -n "${output}" ]] && echo "${output}"
+
+    if [[ ${rc} -ne 0 ]]; then
+        echo "FAIL  ${file}"
+        status=1
+    elif [[ ${allow_sorry} -eq 0 ]] && grep -q "declaration uses 'sorry'" <<<"${output}"; then
+        echo "FAIL  ${file} (proof contains sorry)"
+        status=1
+    else
+        echo "OK    ${file}"
+    fi
+done
+
+exit ${status}

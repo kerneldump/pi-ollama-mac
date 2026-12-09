@@ -1,0 +1,9 @@
+.git
+.gitignore
+.containerignore
+.DS_Store
+README.md
+LICENSE
+Makefile
+scripts/
+workspace/

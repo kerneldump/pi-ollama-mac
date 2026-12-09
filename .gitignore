@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+
+# Optional in-repo workspace directory
+workspace/
+
+# Backup & logs
+*.bak
+*.log

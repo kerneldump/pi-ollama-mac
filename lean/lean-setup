@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# lean-setup: install elan, a Lean 4 toolchain and one shared, prebuilt Mathlib
+# project into the persistent pi-dev-lean volume (mounted at ~/.lean).
+#
+# Usage:
+#   lean-setup            First-time setup. Safe to re-run (repairs/refreshes cache).
+#   lean-setup --update   Move the shared project to the latest Mathlib release.
+#
+# Run it from the Mac with: make lean-setup / make lean-update
+# ==============================================================================
+
+set -euo pipefail
+
+export ELAN_HOME="${ELAN_HOME:-$HOME/.lean/elan}"
+LEAN_ENV_DIR="${LEAN_ENV_DIR:-$HOME/.lean/MathlibEnv}"
+ELAN_INIT_URL="https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh"
+MATHLIB_TOOLCHAIN_URL="https://raw.githubusercontent.com/leanprover-community/mathlib4/master/lean-toolchain"
+export PATH="${ELAN_HOME}/bin:${PATH}"
+
+step() { echo -e "\033[0;36m==>\033[0m $*"; }
+ok()   { echo -e "\033[0;32m✓\033[0m $*"; }
+fail() { echo -e "\033[0;31mError:\033[0m $*" >&2; exit 1; }
+
+mode="${1:-setup}"
+case "${mode}" in
+    setup|--update) ;;
+    *) echo "Usage: lean-setup [--update]" >&2; exit 2 ;;
+esac
+
+# 1. elan (Lean version manager), installed into the volume
+if [[ ! -x "${ELAN_HOME}/bin/elan" ]]; then
+    step "Installing elan into ${ELAN_HOME}..."
+    curl -fsSL "${ELAN_INIT_URL}" | sh -s -- -y --default-toolchain none --no-modify-path
+fi
+ok "$(elan --version)"
+
+# 2. Shared Mathlib project (creating it also downloads the matching Lean toolchain)
+if [[ ! -f "${LEAN_ENV_DIR}/lean-toolchain" ]]; then
+    step "Creating Mathlib project at ${LEAN_ENV_DIR}..."
+    mkdir -p "$(dirname "${LEAN_ENV_DIR}")"
+    cd "$(dirname "${LEAN_ENV_DIR}")"
+    lake +leanprover-community/mathlib4:lean-toolchain new "$(basename "${LEAN_ENV_DIR}")" math
+elif [[ "${mode}" == "--update" ]]; then
+    step "Updating ${LEAN_ENV_DIR} to the latest Mathlib..."
+    cd "${LEAN_ENV_DIR}"
+    curl -fsSL "${MATHLIB_TOOLCHAIN_URL}" -o lean-toolchain
+    lake update
+fi
+
+cd "${LEAN_ENV_DIR}"
+
+# 3. Prebuilt Mathlib .olean files (avoids compiling Mathlib from source)
+step "Fetching prebuilt Mathlib (about 1.5 GB to download the first time)..."
+lake exe cache get
+
+# 4. Smoke test: load all of Mathlib and check a trivial proof
+step "Checking that Mathlib loads..."
+tmp="$(mktemp --suffix=.lean)"
+cat > "${tmp}" <<'EOF'
+import Mathlib
+
+example (a b : ℕ) : a + b = b + a := by ring
+EOF
+if ! lake env lean "${tmp}"; then
+    rm -f "${tmp}"
+    fail "Mathlib failed to load. If the process was killed, the Podman machine probably needs more memory (see 'Lean Toolchain' in README.md)."
+fi
+rm -f "${tmp}"
+
+ok "$(lean --version)"
+ok "Mathlib is ready. Check proofs with: lean-check <file.lean>"

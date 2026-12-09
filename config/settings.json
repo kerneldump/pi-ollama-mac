@@ -1,0 +1,15 @@
+{
+  "packages": [
+    "npm:@monroewilliams/pi-local",
+    "npm:@therynamo/pi-agent-time",
+    "npm:pi-token-speed"
+  ],
+  "defaultProvider": "ollama",
+  "defaultModel": "qwen3.8:27b",
+  "httpIdleTimeoutMs": 0,
+  "retry": {
+    "provider": {
+      "timeoutMs": 3600000
+    }
+  }
+}
