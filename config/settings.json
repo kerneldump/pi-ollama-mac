@@ -2,7 +2,10 @@
   "packages": [
     "npm:@monroewilliams/pi-local",
     "npm:@therynamo/pi-agent-time",
-    "npm:pi-token-speed"
+    "npm:pi-token-speed",
+    "npm:pi-lens",
+    "npm:pi-subagents",
+    "npm:context-mode"
   ],
   "defaultProvider": "ollama",
   "defaultModel": "qwen3.8:27b",

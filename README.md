@@ -4,7 +4,7 @@ Run [pi.dev](https://pi.dev) inside an isolated, rootless, throwaway [Podman](ht
 
 - **Sandboxed workspace:** Only a single host directory (`~/pi-workspace` by default) is shared with the container as `/workspace`. Your home folder, SSH keys, and other repositories remain invisible to the agent.
 - **Native GPU speed:** Ollama runs directly on macOS so local LLMs use Metal and unified memory at full speed.
-- **Batteries-included toolchains:** Preloaded with **Go** (`go`, `gopls`, `dlv`, `golangci-lint`, `staticcheck`, etc.), **Lean 4 + Mathlib** helpers (persisted in a dedicated volume), Python 3, Node.js 22, Git, `ripgrep`, `fd`, plus optional **Rust** (`WITH_RUST=1`) and **TeX Live (LaTeX)** (`WITH_LATEX=1`) bundles.
+- **Batteries-included toolchains:** Preloaded with **Go** (`go`, `gopls`, `dlv`, `golangci-lint`, `staticcheck`, etc.), **Lean 4 + Mathlib** helpers (persisted in a dedicated volume), Python 3, Node.js 24, Git, `ripgrep`, `fd`, plus optional **Rust** (`WITH_RUST=1`) and **TeX Live (LaTeX)** (`WITH_LATEX=1`) bundles.
 
 ---
 
@@ -119,7 +119,7 @@ make ollama-config
 # 2. Download the default model (qwen3.8:27b), or pass MODEL=<tag>
 make pull
 
-# 3. Build the container image (Node 22, pi.dev, extensions, Go, Lean helpers, dev tools)
+# 3. Build the container image (Node 24, pi.dev, extensions, Go, Lean helpers, dev tools)
 make build
 
 # 4. Verify Podman VM, ~/pi-workspace, container-to-Ollama connectivity, and model
@@ -162,8 +162,8 @@ On Apple Silicon, macOS, your apps, the Podman VM, model weights, and the Ollama
 | 16 GB | 7B – 8B | `qwen2.5-coder:7b` | `16k – 32k` (`KV_CACHE_TYPE=q8_0`) |
 | 24 GB | 14B | `qwen2.5-coder:14b` | `32k` (`KV_CACHE_TYPE=q8_0` if memory is tight) |
 | 32 GB – 48 GB | 27B – 32B | `qwen3.8:27b` | `32k` with `KV_CACHE_TYPE=q8_0` (32 GB); `64k` (48 GB) |
-| 64 GB – 96 GB | 27B – 32B+ | `qwen3.8:27b` | `64k – 128k` (`f16`) |
-| 128 GB+ | 125B+ sparse MoE (MLX-accelerated) | `qwen3.8-flash-next:125b-mlx` | `64k – 128k+` (supports up to `256k`) |
+| 64 GB – 96 GB | 27B – 35B (dense or sparse MoE) | `qwen3.8:27b` or `qwen4:35b-a3b` | `64k – 128k` (`f16`); `qwen4:35b-a3b` also supports `OLLAMA_NUM_PARALLEL=2` |
+| 128 GB+ | 125B+ sparse MoE (MLX-accelerated) | `qwen3.8-flash-next:125b-mlx` | `64k – 128k+` (supports up to `256k`, keep `OLLAMA_NUM_PARALLEL=1`) |
 
 If macOS begins swapping under heavy context usage, lower the context length, enable `KV_CACHE_TYPE=q8_0`, or choose a smaller quantization/model.
 
@@ -208,6 +208,26 @@ make ollama-persist CONTEXT_LENGTH=131072
 
 After sending a prompt, run `make ollama-status` to check `ollama ps` — the `CONTEXT` column confirms the active context window and `SIZE` shows total memory use.
 
+### 3. Parallel Subagents (`OLLAMA_NUM_PARALLEL`)
+
+`OLLAMA_NUM_PARALLEL` is a server-wide `Ollama.app` startup variable (not configurable per model in a `Modelfile`), and each parallel slot multiplies KV-cache memory (`CONTEXT` in `ollama ps` equals `context_length × num_parallel`). Because `Ollama.app` is a macOS GUI app, set it via `launchctl setenv` (active for your current login session) rather than shell `export`:
+
+```bash
+# Enable 2 parallel slots for lighter sparse MoE models (e.g., parallel pi-subagents with qwen4:35b-a3b)
+launchctl setenv OLLAMA_NUM_PARALLEL 2
+make restart-ollama
+make run MODEL=qwen4:35b-a3b
+
+# Pin back to 1 slot before running ~100 GB+ models (safer than unsetenv, which lets Ollama auto-pick >1 slot)
+launchctl setenv OLLAMA_NUM_PARALLEL 1
+make restart-ollama
+make run MODEL=qwen3.8-flash-next:125b-mlx
+
+# Inspect the active setting and total allocated context
+launchctl getenv OLLAMA_NUM_PARALLEL
+ollama ps
+```
+
 ---
 
 ## Security, Persistence & Cleanup
@@ -244,6 +264,9 @@ To customize `pi` defaults permanently (timeouts, packages, preferences), edit [
 - `npm:@monroewilliams/pi-local` — routes requests cleanly to your local Ollama endpoint
 - `npm:@therynamo/pi-agent-time` — shows per-turn and cumulative response durations in the status bar
 - `npm:pi-token-speed` — shows live tokens-per-second (TPS) and Time-to-First-Token (TTFT) while streaming
+- `npm:pi-lens` — runs LSP servers (`gopls`, `rust-analyzer`, etc.) and linters automatically on `write`/`edit`, returning diagnostics on the same turn
+- `npm:pi-subagents` — enables subagent delegation and multi-agent workflows to keep exploration/review outputs out of the primary context window
+- `npm:context-mode` — indexes large command and tool outputs with local SQLite FTS5 search instead of flooding the context window
 
 ### Resetting State & Full Cleanup
 
@@ -255,7 +278,7 @@ make clean-state
 make clean clean-state clean-go-cache clean-cargo-cache clean-lean
 rm -rf ~/pi-workspace
 make ollama-unpersist
-launchctl unsetenv OLLAMA_CONTEXT_LENGTH OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE
+launchctl unsetenv OLLAMA_CONTEXT_LENGTH OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE OLLAMA_NUM_PARALLEL
 make restart-ollama
 ```
 
@@ -263,7 +286,7 @@ make restart-ollama
 
 ## Toolchains
 
-Beyond Node.js 22, Python 3 (`pip`, `venv`), Git, `jq`, `ripgrep`, `fd`, and `build-essential`, the environment includes dedicated language toolchains:
+Beyond Node.js 24, Python 3 (`pip`, `venv`), Git, `jq`, `ripgrep`, `fd`, and `build-essential`, the environment includes dedicated language toolchains:
 
 ### Go
 
@@ -462,7 +485,7 @@ If `Ollama.app` is set to launch at login, macOS may start it before the LaunchA
 pi-ollama-mac/
 ├── README.md              # Setup guide, model sizing, security, toolchains, reference
 ├── LICENSE                # Apache License 2.0
-├── Dockerfile             # Node 22 + pi.dev + extensions + Go + Lean helpers + optional Rust/LaTeX
+├── Dockerfile             # Node 24 + pi.dev + extensions + Go + Lean helpers + optional Rust/LaTeX
 ├── Makefile               # pull / build / run / shell / models / check / lean-* / ollama-* / clean-*
 ├── entrypoint.sh          # Configures pi for host Ollama + MODEL, enables sccache if present, runs checks
 ├── .containerignore       # Excludes docs, Makefile, and host scripts from build context

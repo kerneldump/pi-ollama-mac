@@ -17,7 +17,8 @@
 #   `make build WITH_RUST=1` (override toolchain via `RUST_VERSION=<version>`).
 # ==============================================================================
 
-FROM docker.io/library/node:22-bookworm-slim
+# Required: Node 24+ (npm:context-mode uses Node's built-in node:sqlite FTS5 engine)
+FROM docker.io/library/node:24-bookworm-slim
 
 ARG PI_UID=1000
 ARG PI_GID=1000
@@ -220,7 +221,11 @@ COPY --chown=pi:pi config/settings.json config/models.json config/AGENTS.md /hom
 
 RUN pi install npm:@monroewilliams/pi-local \
     && pi install npm:@therynamo/pi-agent-time \
-    && pi install npm:pi-token-speed
+    && pi install npm:pi-token-speed \
+    && pi install npm:pi-lens \
+    && pi install npm:pi-subagents \
+    && pi install npm:context-mode \
+    && pi list
 
 # Session history lives here; the Makefile mounts a named volume on this path.
 RUN mkdir -p /home/pi/.pi/agent/sessions
