@@ -162,8 +162,8 @@ On Apple Silicon, macOS, your apps, the Podman VM, model weights, and the Ollama
 | 16 GB | 7B – 8B | `qwen2.5-coder:7b` | `16k – 32k` (`KV_CACHE_TYPE=q8_0`) |
 | 24 GB | 14B | `qwen2.5-coder:14b` | `32k` (`KV_CACHE_TYPE=q8_0` if memory is tight) |
 | 32 GB – 48 GB | 27B – 32B | `qwen3.8:27b` | `32k` with `KV_CACHE_TYPE=q8_0` (32 GB); `64k` (48 GB) |
-| 64 GB – 96 GB | 27B – 35B (dense or sparse MoE) | `qwen3.8:27b` or `qwen4:35b-a3b` | `64k – 128k` (`f16`); `qwen4:35b-a3b` also supports `OLLAMA_NUM_PARALLEL=2` |
-| 128 GB+ | 125B+ sparse MoE (MLX-accelerated) | `qwen3.8-flash-next:125b-mlx` | `64k – 128k+` (supports up to `256k`, keep `OLLAMA_NUM_PARALLEL=1`) |
+| 64 GB – 96 GB | 27B – 35B (dense or sparse MoE) | `qwen3.8:27b` or `qwen4:35b-a3b` | `64k – 128k` (`f16`); `qwen4:35b-a3b` (~28 GB at `2 × 128k`) supports `OLLAMA_NUM_PARALLEL=2` |
+| 128 GB+ | 125B+ sparse MoE (MLX-accelerated) | `qwen3.8-flash-next:125b-mlx` | `64k – 128k+` (supports up to `256k`; ~78 GB at `2 × 128k`, fits `OLLAMA_NUM_PARALLEL=2`) |
 
 If macOS begins swapping under heavy context usage, lower the context length, enable `KV_CACHE_TYPE=q8_0`, or choose a smaller quantization/model.
 
@@ -208,20 +208,30 @@ make ollama-persist CONTEXT_LENGTH=131072
 
 After sending a prompt, run `make ollama-status` to check `ollama ps` — the `CONTEXT` column confirms the active context window and `SIZE` shows total memory use.
 
-### 3. Parallel Subagents (`OLLAMA_NUM_PARALLEL`)
+### 3. When to Use Subagents & Parallel Slots (`OLLAMA_NUM_PARALLEL`)
 
-`OLLAMA_NUM_PARALLEL` is a server-wide `Ollama.app` startup variable (not configurable per model in a `Modelfile`), and each parallel slot multiplies KV-cache memory (`CONTEXT` in `ollama ps` equals `context_length × num_parallel`). Because `Ollama.app` is a macOS GUI app, set it via `launchctl setenv` (active for your current login session) rather than shell `export`:
+`npm:pi-subagents` is pre-installed (`scout`, `worker`, `reviewer`, `researcher`, `oracle`), though models rarely invoke it unprompted—ask explicitly when you want delegation (e.g., *"use two parallel scouts to..."* or *"run a reviewer subagent on the diff"*).
+
+Because all subagents share **one** local Apple Silicon GPU and each child starts a fresh context (re-prefilling system/tool prompts before summarizing back to the parent), subagents behave differently locally than on cloud APIs:
+
+- **Skip subagents (single-agent `pi` is faster)** for:
+  - Direct Q&A or short tasks where writing the answer *is* the whole job (delegation can take 2–3× longer because of extra prompt-prefill and synthesis turns).
+  - Routine coding across a handful of files (`pi-lens` and `context-mode` already catch LSP/lint errors inline and keep large test logs out of your prompt without extra LLM calls).
+- **Use subagents** when a child **reads a lot and returns a little**, or needs **context isolation**:
+  - **Codebase reconnaissance (`scout`):** Search and read 20+ files in a large repo and return a 10-line summary, keeping raw file contents out of your main session's context window so later turns stay fast.
+  - **Unbiased final review (`reviewer`):** Audit `git diff` against requirements in a clean context free of the author session's confirmation bias.
+  - **Independent parallel slices (`OLLAMA_NUM_PARALLEL=2`):** Fan out two `scout`s, `reviewer`s, or isolated package `worker`s where one lane can run CPU-bound tests (`go test`, `cargo test`) while the other uses the GPU.
+
+**Configuring parallel Ollama slots:** `OLLAMA_NUM_PARALLEL` is a server-wide `Ollama.app` startup variable. Model weights are loaded only **once** and shared across slots—only the KV cache multiplies (`CONTEXT` in `ollama ps` shows `context_length × num_parallel`), which stays compact on hybrid-attention models (`~28 GB` for `qwen4:35b-a3b` and `~78 GB` for `qwen3.8-flash-next:125b-mlx` at `2 × 128k`). Set it via `launchctl setenv` (active for your current macOS login session) rather than shell `export`:
 
 ```bash
-# Enable 2 parallel slots for lighter sparse MoE models (e.g., parallel pi-subagents with qwen4:35b-a3b)
+# Enable 2 parallel slots (sweet spot on 64–128 GB+ Macs; 3+ slots hit diminishing GPU bandwidth returns)
 launchctl setenv OLLAMA_NUM_PARALLEL 2
 make restart-ollama
-make run MODEL=qwen4:35b-a3b
 
-# Pin back to 1 slot before running ~100 GB+ models (safer than unsetenv, which lets Ollama auto-pick >1 slot)
+# Pin to 1 slot if memory is tight on your Mac + model combination
 launchctl setenv OLLAMA_NUM_PARALLEL 1
 make restart-ollama
-make run MODEL=qwen3.8-flash-next:125b-mlx
 
 # Inspect the active setting and total allocated context
 launchctl getenv OLLAMA_NUM_PARALLEL
