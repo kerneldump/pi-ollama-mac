@@ -51,7 +51,8 @@ FILE            ?=
 CONTEXT_LENGTH  ?=
 FLASH_ATTENTION ?= 1
 KV_CACHE_TYPE   ?= f16
-OLLAMA_HOST_ENV  = CONTEXT_LENGTH=$(CONTEXT_LENGTH) FLASH_ATTENTION=$(FLASH_ATTENTION) KV_CACHE_TYPE=$(KV_CACHE_TYPE) OLLAMA_PORT=$(OLLAMA_PORT)
+KEEP_ALIVE      ?= 30m
+OLLAMA_HOST_ENV  = CONTEXT_LENGTH="$(CONTEXT_LENGTH)" FLASH_ATTENTION="$(FLASH_ATTENTION)" KV_CACHE_TYPE="$(KV_CACHE_TYPE)" KEEP_ALIVE="$(KEEP_ALIVE)" OLLAMA_PORT="$(OLLAMA_PORT)"
 OLLAMA_HELPER    = $(OLLAMA_HOST_ENV) "$(ROOT_DIR)/scripts/ollama-host.sh"
 
 # Rootless Podman: map your Mac user to the container's "pi" user so files in
@@ -101,7 +102,7 @@ help:
 	@echo "  HOST_DIR=$(HOST_DIR_ABS) -> /workspace"
 	@echo "  OLLAMA_URL=$(OLLAMA_URL)"
 	@echo "  WITH_LATEX=$(WITH_LATEX) WITH_RUST=$(WITH_RUST) (RUST_VERSION=$(RUST_VERSION))"
-	@echo "  CONTEXT_LENGTH=$(if $(CONTEXT_LENGTH),$(CONTEXT_LENGTH),<Ollama app setting>) FLASH_ATTENTION=$(FLASH_ATTENTION) KV_CACHE_TYPE=$(KV_CACHE_TYPE)"
+	@echo "  CONTEXT_LENGTH=$(if $(CONTEXT_LENGTH),$(CONTEXT_LENGTH),<Ollama app setting>) FLASH_ATTENTION=$(FLASH_ATTENTION) KV_CACHE_TYPE=$(KV_CACHE_TYPE) KEEP_ALIVE=$(if $(KEEP_ALIVE),$(KEEP_ALIVE),<Ollama 5m default>)"
 	@echo ""
 	@echo "Targets:"
 	@awk '/^## / { sub(/^## /, ""); sep = index($$0, ": "); printf "  %-18s %s\n", substr($$0, 1, sep - 1), substr($$0, sep + 2) }' $(MAKEFILE_LIST)
@@ -277,7 +278,7 @@ check-lean-mem:
 		echo "  Increase it with: podman machine stop && podman machine set --memory $(LEAN_MIN_MEM_MB) && podman machine start"; \
 	fi
 
-## ollama-config: Set host Ollama flash attention / KV cache (and optional CONTEXT_LENGTH), restart Ollama
+## ollama-config: Set host Ollama flash attention / KV cache / keep-alive (and optional CONTEXT_LENGTH), restart Ollama
 ollama-config:
 	@$(OLLAMA_HELPER) config
 	@$(OLLAMA_HELPER) restart

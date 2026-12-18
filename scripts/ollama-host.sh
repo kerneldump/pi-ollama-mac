@@ -16,13 +16,14 @@
 set -euo pipefail
 
 CONTEXT_LENGTH="${CONTEXT_LENGTH:-}"
-FLASH_ATTENTION="${FLASH_ATTENTION:-1}"
-KV_CACHE_TYPE="${KV_CACHE_TYPE:-f16}"
+FLASH_ATTENTION="${FLASH_ATTENTION-1}"
+KV_CACHE_TYPE="${KV_CACHE_TYPE-f16}"
+KEEP_ALIVE="${KEEP_ALIVE-30m}"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 
 PLIST_LABEL="dev.pi.ollama-env"
 PLIST_FILE="${HOME}/Library/LaunchAgents/${PLIST_LABEL}.plist"
-VARS=(OLLAMA_CONTEXT_LENGTH OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE)
+VARS=(OLLAMA_CONTEXT_LENGTH OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE OLLAMA_KEEP_ALIVE)
 
 GREEN="\033[0;32m"
 YELLOW="\033[1;33m"
@@ -42,6 +43,7 @@ value_for() {
         OLLAMA_CONTEXT_LENGTH)  echo "${CONTEXT_LENGTH}" ;;
         OLLAMA_FLASH_ATTENTION) echo "${FLASH_ATTENTION}" ;;
         OLLAMA_KV_CACHE_TYPE)   echo "${KV_CACHE_TYPE}" ;;
+        OLLAMA_KEEP_ALIVE)      echo "${KEEP_ALIVE}" ;;
     esac
 }
 
@@ -128,7 +130,11 @@ cmd_config() {
         value="$(value_for "${var}")"
         if [[ -z "${value}" ]]; then
             launchctl unsetenv "${var}"
-            ok "${var} cleared (context length comes from the Ollama app's Settings slider)"
+            if [[ "${var}" == "OLLAMA_CONTEXT_LENGTH" ]]; then
+                ok "${var} cleared (context length comes from the Ollama app's Settings slider)"
+            else
+                ok "${var} cleared (Ollama default applies)"
+            fi
         else
             launchctl setenv "${var}" "${value}"
             ok "${var}=${value}"
@@ -197,7 +203,7 @@ cmd_persist() {
         value="$(value_for "${var}")"
         # Empty values are left out, so the Ollama app's own setting applies.
         [[ -n "${value}" ]] || continue
-        script+="/bin/launchctl setenv ${var} ${value}; "
+        script+="/bin/launchctl setenv ${var} '${value}'; "
     done
     [[ -n "${script}" ]] || die "Nothing to persist: all settings are empty."
 

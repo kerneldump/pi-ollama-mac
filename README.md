@@ -177,12 +177,12 @@ If macOS begins swapping under heavy context usage, lower the context length, en
 
 Pick a value your model supports (`ollama show <model> | grep -i context`) — setting the slider above the model's trained maximum reserves extra memory without adding usable context.
 
-### 2. Apply Flash Attention & KV Cache Precision
+### 2. Apply Flash Attention, KV Cache & Keep-Alive
 
 The Makefile wraps [`scripts/ollama-host.sh`](./scripts/ollama-host.sh) to configure `Ollama.app` via `launchctl` and restart it cleanly (use `make restart-ollama` rather than manual `killall`, which can trigger [LaunchServices `error -600`](#open--a-ollama-fails-with-error--600)):
 
 ```bash
-make ollama-config    # apply flash attention / KV cache settings, clear stale launchctl context overrides, restart Ollama.app
+make ollama-config    # apply flash attention / KV cache / 30m keep-alive, clear stale context overrides, restart Ollama.app
 make ollama-persist   # optional: install a LaunchAgent so memory settings survive macOS reboots
 make ollama-status    # inspect active launchctl settings and loaded model context (ollama ps)
 ```
@@ -192,6 +192,7 @@ make ollama-status    # inspect active launchctl settings and loaded model conte
 | `CONTEXT_LENGTH` | *(empty)* | `OLLAMA_CONTEXT_LENGTH` | Empty defers to the **Ollama.app Settings slider** (and clears old `launchctl` overrides). Set a token count only if you want `launchctl` to override the app slider. |
 | `FLASH_ATTENTION` | `1` | `OLLAMA_FLASH_ATTENTION` | Faster, lower-memory attention on Apple Silicon (required for quantized KV caches). |
 | `KV_CACHE_TYPE` | `f16` | `OLLAMA_KV_CACHE_TYPE` | KV cache precision: `f16` (full), `q8_0` (~50% KV memory, minimal quality impact), or `q4_0` (~25% KV memory). |
+| `KEEP_ALIVE` | `30m` | `OLLAMA_KEEP_ALIVE` | How long Ollama keeps a model loaded in RAM after the last request (`10m`, `30m`, `1h`, `-1` for forever, or empty for Ollama's `5m` default). |
 
 Examples:
 
@@ -200,13 +201,17 @@ Examples:
 make ollama-config KV_CACHE_TYPE=q8_0
 make ollama-persist KV_CACHE_TYPE=q8_0
 
+# Keep the model loaded in memory for 1 hour (or -1 for forever)
+make ollama-config KEEP_ALIVE=1h
+make ollama-persist KEEP_ALIVE=1h
+
 # Optional: override context length via launchctl instead of the Ollama.app slider
 # (avoid mixing both methods; run 'make ollama-config' with CONTEXT_LENGTH unset to return control to the slider)
 make ollama-config CONTEXT_LENGTH=131072
 make ollama-persist CONTEXT_LENGTH=131072
 ```
 
-After sending a prompt, run `make ollama-status` to check `ollama ps` — the `CONTEXT` column confirms the active context window and `SIZE` shows total memory use.
+After sending a prompt, run `make ollama-status` to check `ollama ps` — `CONTEXT` confirms the active context window, `SIZE` shows total memory use, and `UNTIL` confirms the active `KEEP_ALIVE` timer.
 
 ### 3. When to Use Subagents & Parallel Slots (`OLLAMA_NUM_PARALLEL`)
 
@@ -288,7 +293,7 @@ make clean-state
 make clean clean-state clean-go-cache clean-cargo-cache clean-lean
 rm -rf ~/pi-workspace
 make ollama-unpersist
-launchctl unsetenv OLLAMA_CONTEXT_LENGTH OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE OLLAMA_NUM_PARALLEL
+launchctl unsetenv OLLAMA_CONTEXT_LENGTH OLLAMA_FLASH_ATTENTION OLLAMA_KV_CACHE_TYPE OLLAMA_KEEP_ALIVE OLLAMA_NUM_PARALLEL
 make restart-ollama
 ```
 
@@ -387,7 +392,7 @@ Includes `pdflatex`, `xelatex`, `lualatex`, `latexmk`, `biber` + `texlive-bibtex
 | `make lean-setup` | One-time install of `elan`, Lean 4, and prebuilt Mathlib into `pi-dev-lean` (~7 GB). |
 | `make lean-update` | Update the shared Lean environment to the latest Mathlib release. |
 | `make lean-check FILE=proof.lean` | Verify a `.lean` proof inside `HOST_DIR` against Mathlib (rejects `sorry`). |
-| `make ollama-config` | Apply `FLASH_ATTENTION` / `KV_CACHE_TYPE` (and optional `CONTEXT_LENGTH`) via `launchctl` and restart `Ollama.app`. |
+| `make ollama-config` | Apply `FLASH_ATTENTION`, `KV_CACHE_TYPE`, `KEEP_ALIVE` (and optional `CONTEXT_LENGTH`) via `launchctl` and restart `Ollama.app`. |
 | `make restart-ollama` | Cleanly quit and relaunch `Ollama.app` (avoids LaunchServices `error -600`). |
 | `make ollama-persist` | Install a macOS LaunchAgent so host Ollama settings survive reboots. |
 | `make ollama-unpersist` | Remove the LaunchAgent installed by `make ollama-persist`. |
@@ -415,6 +420,7 @@ Override any variable on the command line (e.g., `make run MODEL=qwen2.5-coder:1
 | `CONTEXT_LENGTH` | *(empty)* | Optional `launchctl` context override (`ollama-*` targets); empty uses the `Ollama.app` slider. |
 | `FLASH_ATTENTION` | `1` | Host Ollama Flash Attention flag (`ollama-*` targets). |
 | `KV_CACHE_TYPE` | `f16` | Host Ollama KV cache precision: `f16`, `q8_0`, or `q4_0` (`ollama-*` targets). |
+| `KEEP_ALIVE` | `30m` | Host Ollama model keep-alive duration in memory, e.g. `30m`, `1h`, `-1` (`ollama-*` targets). |
 
 <details>
 <summary><strong>Advanced & Internal Variables</strong> (ports, image tag, UIDs, volume names & mount paths)</summary>
