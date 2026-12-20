@@ -111,6 +111,16 @@ help:
 pull:
 	@$(OLLAMA_HELPER) pull "$(MODEL)"
 
+# Pre-populate rootless Podman's --userns=keep-id UID-mapped image layer cache at
+# the end of build/rebuild so even the first 'make run' starts in ~1s instead of
+# paying a one-time ~10s layer-mapping pause interactively.
+define warm_userns
+	@if [ -n "$(USERNS)" ]; then \
+		echo -e "$(CYAN)Warming rootless userns layer cache...$(RESET)"; \
+		$(ENGINE) run --rm $(USERNS) -e SKIP_OLLAMA_CHECK=1 $(IMAGE) true >/dev/null 2>&1 || true; \
+	fi
+endef
+
 ## build: Build the pi.dev container image (pass WITH_LATEX=1 and/or WITH_RUST=1)
 build: check-engine
 	@echo -e "$(CYAN)Building $(IMAGE) (WITH_LATEX=$(WITH_LATEX), WITH_RUST=$(WITH_RUST))...$(RESET)"
@@ -122,6 +132,7 @@ build: check-engine
 		--build-arg RUST_VERSION=$(RUST_VERSION) \
 		$(GO_BUILD_ARGS) \
 		-t $(IMAGE) -f "$(ROOT_DIR)/Dockerfile" "$(ROOT_DIR)"
+	$(warm_userns)
 	@echo -e "$(GREEN)Image $(IMAGE) built.$(RESET)"
 
 ## rebuild: Rebuild the image from scratch (picks up new pi.dev, Go, and Rust releases)
@@ -135,6 +146,7 @@ rebuild: check-engine
 		--build-arg RUST_VERSION=$(RUST_VERSION) \
 		$(GO_BUILD_ARGS) \
 		-t $(IMAGE) -f "$(ROOT_DIR)/Dockerfile" "$(ROOT_DIR)"
+	$(warm_userns)
 	@echo -e "$(GREEN)Image $(IMAGE) rebuilt.$(RESET)"
 
 # Build the image only if it doesn't exist yet

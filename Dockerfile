@@ -230,6 +230,23 @@ RUN pi install npm:@monroewilliams/pi-local \
 # Session history lives here; the Makefile mounts a named volume on this path.
 RUN mkdir -p /home/pi/.pi/agent/sessions
 
+# Enable Node 24's on-disk V8 bytecode cache and pre-warm both V8 and jiti
+# extension caches at build time so every ephemeral 'make run' starts hot.
+ENV NODE_COMPILE_CACHE=/home/pi/.cache/node-compile-cache
+RUN set -eu; \
+    mkdir -p "${NODE_COMPILE_CACHE}" /tmp/pi-warmup; \
+    printf '%s\n' \
+        'const m = require("node:module");' \
+        'process.on("exit", () => { if (m.flushCompileCache) m.flushCompileCache(); });' \
+        > /tmp/flush-cache.cjs; \
+    (cd /tmp/pi-warmup && NODE_OPTIONS="--require /tmp/flush-cache.cjs" \
+        timeout 30s /usr/bin/script -qec "PI_OFFLINE=1 PI_TIMING=1 PI_STARTUP_BENCHMARK=1 pi" /dev/null || true); \
+    rm -rf /tmp/flush-cache.cjs /tmp/pi-warmup /home/pi/.pi/agent/sessions/*; \
+    mkdir -p /tmp/pi-warmup; \
+    (cd /tmp/pi-warmup && \
+        timeout 30s /usr/bin/script -qec "PI_OFFLINE=1 PI_TIMING=1 PI_STARTUP_BENCHMARK=1 pi" /dev/null || true); \
+    rm -rf /tmp/pi-warmup /home/pi/.pi/agent/sessions/*
+
 WORKDIR /workspace
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/pi-entrypoint"]
