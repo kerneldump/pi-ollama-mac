@@ -232,20 +232,22 @@ RUN mkdir -p /home/pi/.pi/agent/sessions
 
 # Enable Node 24's on-disk V8 bytecode cache and pre-warm both V8 and jiti
 # extension caches at build time so every ephemeral 'make run' starts hot.
+# Redirect script stdout/stderr to /dev/null so pi's TUI OSC/CSI terminal
+# queries are not echoed into the host terminal during 'podman build'.
 ENV NODE_COMPILE_CACHE=/home/pi/.cache/node-compile-cache
 RUN set -eu; \
+    echo "Pre-warming Node V8 and jiti extension caches..."; \
     mkdir -p "${NODE_COMPILE_CACHE}" /tmp/pi-warmup; \
     printf '%s\n' \
         'const m = require("node:module");' \
         'process.on("exit", () => { if (m.flushCompileCache) m.flushCompileCache(); });' \
         > /tmp/flush-cache.cjs; \
-    (cd /tmp/pi-warmup && NODE_OPTIONS="--require /tmp/flush-cache.cjs" \
-        timeout 30s /usr/bin/script -qec "PI_OFFLINE=1 PI_TIMING=1 PI_STARTUP_BENCHMARK=1 pi" /dev/null || true); \
-    rm -rf /tmp/flush-cache.cjs /tmp/pi-warmup /home/pi/.pi/agent/sessions/*; \
-    mkdir -p /tmp/pi-warmup; \
-    (cd /tmp/pi-warmup && \
-        timeout 30s /usr/bin/script -qec "PI_OFFLINE=1 PI_TIMING=1 PI_STARTUP_BENCHMARK=1 pi" /dev/null || true); \
-    rm -rf /tmp/pi-warmup /home/pi/.pi/agent/sessions/*
+    for _ in 1 2; do \
+        (cd /tmp/pi-warmup && NODE_OPTIONS="--require /tmp/flush-cache.cjs" \
+            timeout 30s /usr/bin/script -qec "PI_OFFLINE=1 PI_STARTUP_BENCHMARK=1 pi" /dev/null >/dev/null 2>&1 || true); \
+        rm -rf /home/pi/.pi/agent/sessions/*; \
+    done; \
+    rm -rf /tmp/flush-cache.cjs /tmp/pi-warmup /home/pi/.pi/agent/sessions/*
 
 WORKDIR /workspace
 
