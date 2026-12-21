@@ -14,7 +14,9 @@ Unlike bare-host LLM setups where only macOS and Ollama share RAM, **`pi-ollama-
 
 Because Metal **wired memory cannot be paged or swapped out**, always leave real headroom for **macOS (~8–14 GB) + the Podman VM (up to 8 GB)**:
 
-$$\text{iogpu.wired\_limit\_mb} = \text{Desired GPU GiB} \times 1024$$
+```text
+iogpu.wired_limit_mb = Desired_GPU_GB × 1024
+```
 
 | Mac Unified Memory | macOS Default (~75%) | Recommended Limit *(leaves macOS + 8 GB VM)* | `iogpu.wired_limit_mb` | When Worth Changing? |
 | :--- | :--- | :--- | :--- | :--- |
