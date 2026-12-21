@@ -3,6 +3,7 @@
 .containerignore
 .DS_Store
 README.md
+docs/
 LICENSE
 Makefile
 scripts/

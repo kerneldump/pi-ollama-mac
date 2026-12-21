@@ -165,6 +165,9 @@ On Apple Silicon, macOS, your apps, the Podman VM, model weights, and the Ollama
 | 64 GB – 96 GB | 27B – 35B (dense or sparse MoE) | `qwen3.8:27b` or `qwen4:35b-a3b` | `64k – 128k` (`f16`); `qwen4:35b-a3b` (~28 GB at `2 × 128k`) supports `OLLAMA_NUM_PARALLEL=2` |
 | 128 GB+ | 125B+ sparse MoE (MLX-accelerated) | `qwen3.8-flash-next:125b-mlx` | `64k – 128k+` (supports up to `256k`; ~78 GB at `2 × 128k`, fits `OLLAMA_NUM_PARALLEL=2`) |
 
+> [!TIP]
+> **Running >75% RAM models on 64 GB – 512 GB Macs:** macOS caps Metal GPU wired memory at ~75% of RAM by default (~96 GB on a 128 GB Mac). See [`docs/APPLE_SILICON_MEMORY.md`](./docs/APPLE_SILICON_MEMORY.md) for safe per-Mac `iogpu.wired_limit_mb` sizing (accounting for the 8 GB Podman VM), `LaunchDaemon` persistence, and reset commands.
+
 If macOS begins swapping under heavy context usage, lower the context length, enable `KV_CACHE_TYPE=q8_0`, or choose a smaller quantization/model.
 
 > [!IMPORTANT]
@@ -510,6 +513,8 @@ pi-ollama-mac/
 │   ├── settings.json      # Clean pi.dev settings template (baked into the image)
 │   ├── models.json        # Ollama OpenAI-compatible provider template
 │   └── AGENTS.md          # Container environment notes for the agent (workspace & Lean)
+├── docs/
+│   └── APPLE_SILICON_MEMORY.md  # Advanced Apple Silicon GPU wired-memory sizing & LaunchDaemon guide
 ├── lean/
 │   ├── lean-setup         # Installs elan, Lean 4, and prebuilt Mathlib into pi-dev-lean volume
 │   └── lean-check         # Verifies standalone .lean proofs against Mathlib (rejects sorry)

@@ -261,6 +261,14 @@ cmd_status() {
         fi
         printf "  %-24s %s\n" "${var}" "${current}"
     done
+    local wired_mb
+    if wired_mb="$(/usr/sbin/sysctl -n iogpu.wired_limit_mb 2>/dev/null)"; then
+        if [[ "${wired_mb}" == "0" ]]; then
+            printf "  %-24s %s\n" "iogpu.wired_limit_mb" "0 (macOS default ~75% of RAM)"
+        else
+            printf "  %-24s %s\n" "iogpu.wired_limit_mb" "${wired_mb} MB (~$((wired_mb / 1024)) GB custom Metal limit)"
+        fi
+    fi
     echo ""
     if [[ -f "${PLIST_FILE}" ]]; then
         ok "Persisted via ${PLIST_FILE}"
